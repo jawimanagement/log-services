@@ -1,0 +1,22 @@
+[Unit]
+Description=Scoring log synchronization service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User={{ log_services_user }}
+Group={{ log_services_user }}
+ExecStart={{ log_services_binary_path }} -env-file {{ log_services_config_dir }}/service.env serve
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=15
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

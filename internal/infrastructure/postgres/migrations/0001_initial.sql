@@ -1,15 +1,13 @@
--- Review draft. Apply only after model approval through versioned migrations.
 -- PostgreSQL service database. River owns its own job tables and migrations.
-BEGIN;
 
-CREATE TABLE log_service_sources (
+CREATE TABLE IF NOT EXISTS log_service_sources (
     id char(26) PRIMARY KEY,
     name text NOT NULL,
     initialized_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE TABLE log_service_database_connection_tests (
+CREATE TABLE IF NOT EXISTS log_service_database_connection_tests (
     id char(26) PRIMARY KEY,
     source_id char(26) NOT NULL REFERENCES log_service_sources(id),
     fingerprint text NOT NULL,
@@ -23,7 +21,7 @@ CREATE TABLE log_service_database_connection_tests (
     CHECK (consumed_at IS NULL OR outcome = 'passed')
 );
 
-CREATE TABLE log_service_external_databases (
+CREATE TABLE IF NOT EXISTS log_service_external_databases (
     id char(26) PRIMARY KEY,
     source_id char(26) NOT NULL REFERENCES log_service_sources(id),
     name text NOT NULL,
@@ -33,7 +31,7 @@ CREATE TABLE log_service_external_databases (
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE TABLE log_service_database_revisions (
+CREATE TABLE IF NOT EXISTS log_service_database_revisions (
     id char(26) PRIMARY KEY,
     database_id char(26) NOT NULL REFERENCES log_service_external_databases(id),
     revision_number integer NOT NULL CHECK (revision_number >= 1),
@@ -54,20 +52,30 @@ CREATE TABLE log_service_database_revisions (
 );
 
 -- Deferral permits creating a destination and its first revision in one transaction.
-ALTER TABLE log_service_external_databases
-    ADD CONSTRAINT log_service_current_revision_fk
-    FOREIGN KEY (id, current_revision_id)
-    REFERENCES log_service_database_revisions(database_id, id)
-    DEFERRABLE INITIALLY DEFERRED;
+DO $migration$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'log_service_external_databases'::regclass
+          AND conname = 'log_service_current_revision_fk'
+    ) THEN
+        ALTER TABLE log_service_external_databases
+            ADD CONSTRAINT log_service_current_revision_fk
+            FOREIGN KEY (id, current_revision_id)
+            REFERENCES log_service_database_revisions(database_id, id)
+            DEFERRABLE INITIALLY DEFERRED;
+    END IF;
+END
+$migration$;
 
-CREATE TABLE log_service_database_tables (
+CREATE TABLE IF NOT EXISTS log_service_database_tables (
     revision_id char(26) NOT NULL REFERENCES log_service_database_revisions(id),
     schema_name text NOT NULL DEFAULT 'public',
     table_name text NOT NULL,
     PRIMARY KEY (revision_id, schema_name, table_name)
 );
 
-CREATE TABLE log_service_database_bootstraps (
+CREATE TABLE IF NOT EXISTS log_service_database_bootstraps (
     database_id char(26) PRIMARY KEY REFERENCES log_service_external_databases(id),
     revision_id char(26) NOT NULL,
     status text NOT NULL DEFAULT 'required'
@@ -80,7 +88,7 @@ CREATE TABLE log_service_database_bootstraps (
         REFERENCES log_service_database_revisions(database_id, id)
 );
 
-CREATE TABLE log_service_log_receipts (
+CREATE TABLE IF NOT EXISTS log_service_log_receipts (
     id char(26) PRIMARY KEY,
     source_id char(26) NOT NULL REFERENCES log_service_sources(id),
     sequence bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
@@ -118,14 +126,14 @@ CREATE TABLE log_service_log_receipts (
     )
 );
 
-CREATE INDEX log_service_unacknowledged_idx
+CREATE INDEX IF NOT EXISTS log_service_unacknowledged_idx
     ON log_service_log_receipts(sequence)
     WHERE status IN ('completed', 'ignored') AND source_acknowledged_at IS NULL;
 
-CREATE INDEX log_service_record_order_idx
+CREATE INDEX IF NOT EXISTS log_service_record_order_idx
     ON log_service_log_receipts(source_id, reference_table, reference_column, reference_value, sequence);
 
-CREATE TABLE log_service_deliveries (
+CREATE TABLE IF NOT EXISTS log_service_deliveries (
     id char(26) PRIMARY KEY,
     receipt_id char(26) NOT NULL REFERENCES log_service_log_receipts(id),
     database_id char(26) NOT NULL REFERENCES log_service_external_databases(id),
@@ -147,14 +155,14 @@ CREATE TABLE log_service_deliveries (
     CHECK ((status = 'succeeded') = (completed_at IS NOT NULL))
 );
 
-CREATE INDEX log_service_delivery_ready_idx
+CREATE INDEX IF NOT EXISTS log_service_delivery_ready_idx
     ON log_service_deliveries(status, next_attempt_at, created_at, id)
     WHERE status IN ('queued', 'retry_waiting');
 
-CREATE INDEX log_service_delivery_destination_idx
+CREATE INDEX IF NOT EXISTS log_service_delivery_destination_idx
     ON log_service_deliveries(database_id, status, receipt_id);
 
-CREATE TABLE log_service_delivery_attempts (
+CREATE TABLE IF NOT EXISTS log_service_delivery_attempts (
     id char(26) PRIMARY KEY,
     delivery_id char(26) NOT NULL REFERENCES log_service_deliveries(id),
     retry_cycle integer NOT NULL CHECK (retry_cycle >= 1),
@@ -172,19 +180,19 @@ CREATE TABLE log_service_delivery_attempts (
     CHECK ((outcome = 'running') = (finished_at IS NULL))
 );
 
-CREATE UNIQUE INDEX log_service_one_running_attempt_idx
+CREATE UNIQUE INDEX IF NOT EXISTS log_service_one_running_attempt_idx
     ON log_service_delivery_attempts(delivery_id) WHERE outcome = 'running';
 
-CREATE TABLE log_service_control (
+CREATE TABLE IF NOT EXISTS log_service_control (
     singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
     enabled boolean NOT NULL DEFAULT false,
     updated_at timestamptz NOT NULL DEFAULT now(),
     updated_by char(26)
 );
 
-INSERT INTO log_service_control(singleton) VALUES (true);
+INSERT INTO log_service_control(singleton) VALUES (true) ON CONFLICT (singleton) DO NOTHING;
 
-CREATE TABLE log_service_worker_heartbeats (
+CREATE TABLE IF NOT EXISTS log_service_worker_heartbeats (
     worker_id char(26) PRIMARY KEY,
     state text NOT NULL CHECK (state IN ('starting', 'installing', 'running', 'pausing', 'paused', 'degraded', 'stopping')),
     version text NOT NULL,
@@ -194,4 +202,3 @@ CREATE TABLE log_service_worker_heartbeats (
     last_error_message text
 );
 
-COMMIT;

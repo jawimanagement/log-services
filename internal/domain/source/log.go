@@ -87,11 +87,19 @@ type RecordChange struct {
 	CapturedAt time.Time
 }
 
+// RecordNode freezes a prerequisite row without exposing it in management responses.
+type RecordNode struct {
+	Table string          `json:"table"`
+	Row   json.RawMessage `json:"row"`
+}
+
 // Receipt freezes one log and its source row before acknowledging the source.
 // Sequence is a durable ingestion order; IDs and source timestamps are not commit cursors.
 // Deliveries created in the same service transaction define its destination set.
 // SourceAcknowledgedAt is set only after the source processed flag is written.
 type Receipt struct {
+	SourceTransaction    string
+	Dependencies         []RecordNode
 	ID                   string
 	SourceID             string
 	Sequence             int64

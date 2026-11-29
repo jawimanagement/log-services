@@ -1,0 +1,71 @@
+---
+# Common inventory values can also be consumed by UI/backend deployment roles.
+postgres_host: 127.0.0.1
+postgres_port: "5432"
+
+log_services_binary_source: /path/on/controller/log-services-linux-amd64
+log_services_environment:
+  LOG_SERVICE_DB_HOST: "{{ postgres_host }}"
+  LOG_SERVICE_DB_PORT: "{{ postgres_port }}"
+  LOG_SERVICE_DB_NAME: log_services
+  LOG_SERVICE_DB_USER: log_services_app
+  LOG_SERVICE_DB_PASSWORD: "{{ vault_log_services_database_password }}"
+  LOG_SERVICE_DB_SCHEMA: public
+  LOG_SERVICE_DB_SSLMODE: disable
+  LOG_SERVICE_DB_MAX_CONNECTIONS: "3"
+  LOG_SERVICE_DB_CONNECT_TIMEOUT_SECONDS: "10"
+  LOG_SERVICE_MIGRATION_TIMEOUT_SECONDS: "120"
+# Use verify-full and a trusted CA for remote PostgreSQL connections.
+
+# Add these to log_services_environment when running the persistent process:
+#   LOG_SERVICE_HTTP_ADDRESS: 127.0.0.1:3010
+#   LOG_SERVICE_API_TOKEN: "{{ vault_log_services_management_token }}"
+# The backend role receives LOG_SERVICE_URL=http://127.0.0.1:3010 and the same
+# LOG_SERVICE_API_TOKEN. Never inject this token into the frontend role.
+# Supervisor command: /usr/local/bin/log-services -env-file /etc/log-services/service.env serve
+# Database integration settings also belong only to log_services_environment:
+#   LOG_SERVICE_SOURCE_ID: "{{ scoring_installation_id }}"
+#   LOG_SERVICE_SOURCE_DB_HOST: "{{ postgres_host }}"
+#   LOG_SERVICE_SOURCE_DB_PORT: "{{ postgres_port }}"
+#   LOG_SERVICE_SOURCE_DB_NAME: scoring_local
+#   LOG_SERVICE_SOURCE_DB_USER: scoring_catalog_reader
+#   LOG_SERVICE_SOURCE_DB_PASSWORD: "{{ vault_scoring_catalog_password }}"
+#   LOG_SERVICE_SOURCE_DB_SCHEMA: public
+#   LOG_SERVICE_SOURCE_DB_SSLMODE: disable
+#   LOG_SERVICE_ENCRYPTION_KEY: "{{ vault_log_services_encryption_key }}"
+# Keep the source identity and encryption key stable across deployments.
+# Set log_services_start: true to install/enable the optional systemd unit.
+# The source runtime role now needs SELECT plus UPDATE on logs.processed and
+# log_service_source_changes.captured. A catalog-only read role is insufficient.
+
+# Peer synchronization is disabled by default. Pick ONE preset per installation and add its keys to
+# log_services_environment together with the source/encryption settings above. install.yml validates the
+# combination before deploying. Full guide: log-services/docs/ARENA_SYNC_OPERATIONS.md.
+#
+# Arena node (LAN, talks to its centralized server):
+#   LOG_SERVICE_PEER_ENABLED: "true"
+#   LOG_SERVICE_PEER_HTTP_ADDRESS: "0.0.0.0:3011"         # LAN interface
+#   LOG_SERVICE_PEER_TLS_CERT_FILE: "/etc/log-services/peer.crt"
+#   LOG_SERVICE_PEER_TLS_KEY_FILE: "/etc/log-services/peer.key"
+#   # or, only on a trusted isolated LAN: LOG_SERVICE_PEER_ALLOW_HTTP: "true" (exposes payloads and tokens)
+#   LOG_SERVICE_PEER_APPLY_ENABLED: "true"
+#   LOG_SERVICE_PEER_FORWARD_ENABLED: "true"
+#
+# Centralized server (LAN hub; pulls from the cloud when one exists):
+#   same listener/apply/forward keys as the arena node, plus
+#   LOG_SERVICE_PEER_PULL_ENABLED: "true"
+#   LOG_SERVICE_PEER_SNAPSHOT_ENABLED: "true"
+#
+# Cloud relay (public, TLS required; never plain HTTP):
+#   LOG_SERVICE_PEER_ENABLED: "true"
+#   LOG_SERVICE_PEER_HTTP_ADDRESS: "0.0.0.0:443"          # or loopback behind a TLS proxy
+#   LOG_SERVICE_PEER_TLS_CERT_FILE / LOG_SERVICE_PEER_TLS_KEY_FILE
+#   LOG_SERVICE_PEER_APPLY_ENABLED: "true"
+#   LOG_SERVICE_PEER_CLOUD_ENABLED: "true"
+#   LOG_SERVICE_PEER_SNAPSHOT_ENABLED: "true"
+#
+# Scoring metadata v5 installs automatically when the application role starts. If the runtime source user does
+# not own the business tables, install it once with an owner env file:
+#   log-services -env-file /etc/log-services/owner.env install-peer-metadata
+# Starting the roles does not activate anything: ownership, adoption, peer mode and peer activation are
+# confirmed operator actions in Configuration -> Log Service -> Peer synchronization.

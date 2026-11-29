@@ -1,0 +1,124 @@
+---
+# Supply database provisioning and encrypted credentials through your existing inventory.
+# This play installs the database bootstrap executable and runs its migrations.
+- name: Install Log Service database bootstrap
+  hosts: log_services
+  become: true
+  vars:
+    log_services_user: log-services
+    log_services_config_dir: /etc/log-services
+    log_services_binary_path: /usr/local/bin/log-services
+  tasks:
+    - name: Validate namespaced environment keys
+      ansible.builtin.assert:
+        that:
+          - log_services_environment is mapping
+          - log_services_environment.keys() | reject('match', '^LOG_SERVICE_[A-Z0-9_]+$') | list | length == 0
+        quiet: true
+      no_log: true
+
+    - name: Validate peer synchronization roles before deployment
+      vars:
+        env: "{{ log_services_environment }}"
+        apply: "{{ (env.LOG_SERVICE_PEER_APPLY_ENABLED | default('false') | string | lower) == 'true' }}"
+        forward: "{{ (env.LOG_SERVICE_PEER_FORWARD_ENABLED | default('false') | string | lower) == 'true' }}"
+        pull: "{{ (env.LOG_SERVICE_PEER_PULL_ENABLED | default('false') | string | lower) == 'true' }}"
+        cloud: "{{ (env.LOG_SERVICE_PEER_CLOUD_ENABLED | default('false') | string | lower) == 'true' }}"
+        snapshot: "{{ (env.LOG_SERVICE_PEER_SNAPSHOT_ENABLED | default('false') | string | lower) == 'true' }}"
+        listener: "{{ (env.LOG_SERVICE_PEER_ENABLED | default('false') | string | lower) == 'true' }}"
+        allow_http: "{{ (env.LOG_SERVICE_PEER_ALLOW_HTTP | default('false') | string | lower) == 'true' }}"
+        cert: "{{ env.LOG_SERVICE_PEER_TLS_CERT_FILE | default('') }}"
+        key: "{{ env.LOG_SERVICE_PEER_TLS_KEY_FILE | default('') }}"
+        loopback: "{{ (env.LOG_SERVICE_PEER_HTTP_ADDRESS | default('127.0.0.1:3011')) is match('^(127\\.|localhost:|\\[::1\\]:)') }}"
+        missing_source: "{{ ['LOG_SERVICE_SOURCE_ID', 'LOG_SERVICE_ENCRYPTION_KEY', 'LOG_SERVICE_SOURCE_DB_HOST', 'LOG_SERVICE_SOURCE_DB_NAME', 'LOG_SERVICE_SOURCE_DB_USER'] | reject('in', env) | list }}"
+      ansible.builtin.assert:
+        that:
+          - not (apply or forward or pull or cloud or snapshot) or missing_source | length == 0
+          - not snapshot or (apply and (cloud or pull))
+          - not cloud or (listener and apply)
+          - (cert == '') == (key == '')
+          - not listener or loopback or cert != '' or allow_http
+          - not cloud or loopback or cert != ''
+        fail_msg: >-
+          Invalid peer role combination. Peer roles need LOG_SERVICE_SOURCE_ID, the encryption key and source DB settings;
+          snapshots need application plus cloud or pull; cloud needs the listener and application; a non-loopback listener
+          needs TLS (or explicit LAN HTTP, never for cloud); TLS certificate and key are set together.
+          See log-services/docs/ARENA_SYNC_OPERATIONS.md.
+        quiet: true
+      no_log: true
+
+    - name: Create service account
+      ansible.builtin.user:
+        name: "{{ log_services_user }}"
+        system: true
+        create_home: false
+        shell: /usr/sbin/nologin
+
+    - name: Create configuration directory
+      ansible.builtin.file:
+        path: "{{ log_services_config_dir }}"
+        state: directory
+        owner: root
+        group: "{{ log_services_user }}"
+        mode: "0750"
+
+    - name: Install compiled executable from the controller
+      ansible.builtin.copy:
+        src: "{{ log_services_binary_source }}"
+        dest: "{{ log_services_binary_path }}"
+        owner: root
+        group: root
+        mode: "0755"
+      register: log_services_binary
+
+    - name: Render role-specific environment
+      ansible.builtin.template:
+        src: service.env.j2
+        dest: "{{ log_services_config_dir }}/service.env"
+        owner: root
+        group: "{{ log_services_user }}"
+        mode: "0640"
+      no_log: true
+      register: log_services_environment_file
+
+    - name: Install or upgrade service and River schemas
+      become_user: "{{ log_services_user }}"
+      ansible.builtin.command:
+        argv:
+          - "{{ log_services_binary_path }}"
+          - -env-file
+          - "{{ log_services_config_dir }}/service.env"
+          - migrate
+      register: log_services_migration
+      changed_when: >-
+        (log_services_migration.stdout | from_json).applied_versions | length > 0
+        or (log_services_migration.stdout | from_json).repaired
+        or (log_services_migration.stdout | from_json).river_applied > 0
+
+    - name: Verify database readiness
+      become_user: "{{ log_services_user }}"
+      ansible.builtin.command:
+        argv:
+          - "{{ log_services_binary_path }}"
+          - -env-file
+          - "{{ log_services_config_dir }}/service.env"
+          - check
+      changed_when: false
+
+    - name: Install optional systemd runtime unit
+      ansible.builtin.template:
+        src: log-services.service.j2
+        dest: /etc/systemd/system/log-services.service
+        owner: root
+        group: root
+        mode: "0644"
+      when: log_services_start | default(false) | bool
+      register: log_services_unit
+
+    - name: Start and supervise optional runtime
+      ansible.builtin.systemd_service:
+        name: log-services
+        daemon_reload: true
+        enabled: true
+        state: "{{ 'restarted' if (log_services_binary.changed or log_services_environment_file.changed or log_services_unit.changed) else 'started' }}"
+      when: log_services_start | default(false) | bool

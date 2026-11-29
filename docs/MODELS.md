@@ -1,4 +1,7 @@
-# Log Service model draft
+# Log Service models and processing rules
+
+The database runtime is implemented. [Delivery and recovery](DELIVERY.md) describes
+the source outbox, real transaction grouping, initialization and retry behavior.
 
 This draft covers PostgreSQL destinations, operator controls and incoming
 scoring changes. The database connection form will require a successful test
@@ -55,8 +58,8 @@ source ID and log ID. It stores:
 - Completion and source-acknowledgment times.
 
 Audit payloads redact passwords and have different shapes across operations.
-They act as change triggers. The materializer reads the current source row
-once and saves that exact delivery payload. Retries use the captured payload.
+They act as change triggers. The source outbox freezes the row and prerequisites
+inside the audited source transaction. Retries use those frozen payloads.
 This describes synchronization of current database state. Historical audit
 payloads do not form a complete transaction replication protocol.
 
@@ -146,12 +149,10 @@ The initial execution policy is strict oldest-first within each destination.
 An unresolved earlier delivery blocks that destination; another destination
 can continue. The stable receipt sequence controls this order after capture.
 
-Handlers must check foreign-key dependencies before executing a delivery.
-A source transaction can contain several related changes. In particular,
-mutually referenced records can require a shared destination transaction.
-The existing audit request ID is correlation metadata and must not be assumed
-to prove a source database transaction boundary. These handlers and their
-grouping rules will be designed before worker execution is implemented.
+Handlers now capture prerequisites in the source transaction and apply its selected
+root changes in one destination transaction. The PostgreSQL transaction identity
+comes from the outbox, never from the audit request ID. Nullable cycles and grouped
+schedule number changes are staged/restored without disabling constraints.
 
 `log_service_applied_logs` lives in each destination and is unique by source
 and log ID. The destination data change and this receipt commit together.
@@ -177,7 +178,7 @@ Counters shown in the admin page are queries over delivery state.
 
 ## Automatic installation and startup
 
-The executable embeds versioned migrations for its own tables and invokes
+The database initializer embeds versioned migrations for its own tables and invokes
 River's migration mechanism for its job tables. Operators supply database
 connection settings. Startup checks the migration history and schema before
 starting delivery.
@@ -197,13 +198,12 @@ repair procedure; the service reports degraded if it cannot repair them safely.
 An installation never drops and recreates an existing business table to
 satisfy a schema check.
 
-The status endpoint exposes installing from in-memory startup state while
-the heartbeat table is being created. Readiness remains false until migration
-and schema verification succeed. A migration failure reports degraded with a
-sanitized error and keeps delivery unavailable. After an interrupted install,
-the next startup resumes through the migration runner's recovery rules.
-Migrations requiring nontransactional operations need their own restart-safe
-recovery.
+Startup emits installing/degraded structured events while preparing the database.
+The management listener starts after schema verification succeeds, so the UI shows
+unavailable during initial installation. A failed installation exits nonzero;
+a supervisor can restart it after configuration/storage recovery. Startup resumes
+through the migration runner's recovery rules. Nontransactional migrations need
+their own explicit restart-safe procedure.
 
 This installation lifecycle belongs to the service database. Scoring schema
 changes are owned by the scoring package and backend migrations. Destination
@@ -211,12 +211,13 @@ business schemas are checked during connection testing and bootstrap.
 
 ## SQL constraints and review scope
 
-`schema/service.sql` is the proposed service database model.
+`internal/infrastructure/postgres/migrations/0001_initial.sql` is the proposed service database model.
 `schema/destination.sql` is the destination receipt model.
-They are review drafts for future versioned migrations.
+The service schema is now embedded as migration 0001. The destination receipt
+model remains a draft for the integration bootstrap phase.
 
-The source processed change is drafted in the shared package and backend
-Prisma schemas. Existing source records will receive the database default
+The source processed change and transactional outbox are published in shared
+package 1.0.17 and migrated in the local backend database. Existing source records will receive the database default
 during migration; the baseline procedure must classify existing successful
 logs before enabling incoming-change processing.
 
@@ -229,7 +230,45 @@ The application must enforce cross-record rules that SQL alone cannot express:
 - A captured destination set is immutable for that receipt.
 - Operator controls require authorization through the existing backend.
 
-Before the next phase, review the per-destination table selection, immutable
-configuration revisions, strict ordering, initial copy/capture handoff and
-manual retry cycles. Authentication, adapters, River integration, executable
-startup, admin forms and API destination models follow that review.
+The implemented behavior and remaining limits are maintained in `DELIVERY.md`.
+The service receipt model now also freezes `source_transaction` and `dependencies`;
+service migration 0002 adds these fields. API destinations remain a later phase.
+
+## Proposed arena synchronization extension
+
+Step 1 peer models and application ports are implemented separately from the
+existing database-delivery runtime. See [arena model contracts](ARENA_SYNC_MODELS.md)
+for examples, state semantics and the proposed ownership matrix, and the
+[implementation checklist](ARENA_SYNC_PLAN.md) for review status. No peer adapters
+or arena synchronization tables/endpoints are installed by this model-only step.
+
+Step 2 adds disabled peer service tables through migration 0003 and an explicit
+service-owned scoring metadata installer. See [storage and recovery](ARENA_SYNC_STORAGE.md).
+These schemas are tested independently; peer processing is still not wired.
+
+Step 3 adds local transactional deltas and ownership fences behind an optional,
+disabled source mode. See [local capture review](ARENA_SYNC_LOCAL_CAPTURE.md).
+Peer activation remains a later step; Step 5 adds deterministic winner progression.
+
+Step 4 adds incoming credential digests, explicit origin/scope delegation and a
+separate opt-in receiver. See [receiver review](ARENA_SYNC_RECEIVER.md) for durable
+acceptance semantics, resource bounds and revocation.
+
+Step 5 adds atomic incoming scoring application, durable attempts and receipt
+reconciliation, plus cross-arena derived corner projection without taking target
+execution ownership. See [application and recovery](ARENA_SYNC_APPLICATION.md).
+Application remains opt-in with complete event streams and provisioned baselines;
+peer network forwarding and cloud catch-up are subsequent steps.
+
+Step 6 adds independently enabled event-wide LAN forwarding, claim/lease history,
+connection waiting separate from processing attempts, and safe remote receipt/
+application observations. See [forwarding and recovery](ARENA_SYNC_FORWARDING.md).
+Filtered-stream proofs and cloud catch-up remain tracked work; current sender and
+application guards reject narrow arena streams rather than silently skipping data.
+
+Step 7 implements cloud catch-up for the confirmed complete-event scope. It adds
+fixed subscription generations, atomic page membership/reception, independent applied
+positions and replayable subscriber receipts. See [cloud review](ARENA_SYNC_CLOUD.md).
+Filtered proofs remain deferred. [Step 8](ARENA_SYNC_SNAPSHOTS.md) adds recipient-bound
+snapshot manifests, digest-chained pages, installation receipts and bounded
+retention. Original identity ledgers and ownership tombstones remain durable.

@@ -1,0 +1,1697 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Scoring peer and cloud synchronization",
+    "version": "1.4.0",
+    "description": "Authenticated node API. Complete-event cloud subscriptions are opt-in. Global processing must be enabled to accept changes or read feed pages. Receipt metadata checks/acknowledgments remain available while paused. Group envelopes remain version 1; names are required, case-sensitive and unique. Private management/browser routes are separate. Snapshot recovery is separately opt-in; builds are asynchronous, pages are bounded and recipient-bound, and live authorization is rechecked on every read. Snapshots/confirmation require processing enabled. Full transfer maximum: 64 MiB and 128 pages. A minimal setup identity probe accepts valid recipient-issued credentials for paused configured peers, without enabling event access."
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:3011"
+    }
+  ],
+  "security": [
+    {
+      "PeerToken": []
+    }
+  ],
+  "paths": {
+    "/v1/sync/groups": {
+      "post": {
+        "operationId": "acceptPeerGroup",
+        "summary": "Durably accept one original transaction group",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Group"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Durably accepted; does not promise scoring application or forwarding.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Acknowledgment"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or ambiguous group",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Incoming scope/origin not authorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Original identity or sequence collision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Wire body exceeds 1052672 bytes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Requires uncompressed application/json and optional UTF-8 charset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Global request admission full",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Present for busy or paused responses; retry delay in seconds.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Paused receiver or unavailable storage",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Present for busy or paused responses; retry delay in seconds.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sync/groups/{origin_node_id}/{group_id}": {
+      "get": {
+        "operationId": "readPeerGroupReceipt",
+        "summary": "Read current receipt/application metadata under live authorization",
+        "description": "No request body. Does not enqueue or apply data. A missing receipt after earlier acceptance is an operator-visible recovery condition. Acknowledgment digest must still match the original group.",
+        "parameters": [
+          {
+            "name": "origin_node_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+            }
+          },
+          {
+            "name": "group_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized durable receipt and last committed application state; no business payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Acknowledgment"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or a body on the read-only request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Stored origin or scope outside current delegation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Receipt not present; this does not authorize a new group identity.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Global request admission full.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Durable storage unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sync/feed": {
+      "get": {
+        "operationId": "readCloudFeed",
+        "summary": "Read a bounded page of applied complete-event groups",
+        "description": "No request body. At most two concurrent feed requests preserve capacity for uploads. Publication is commit-ordered and follows cloud scoring application. Pages never split groups or silently omit a feed position. Snapshot-required is a 200 empty page with unchanged cursor. Every query key is required exactly once.",
+        "parameters": [
+          {
+            "name": "subscription_id",
+            "in": "query",
+            "required": true,
+            "description": "Explicit authorized subscription.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+            }
+          },
+          {
+            "name": "generation",
+            "in": "query",
+            "required": true,
+            "description": "Immutable scope generation; stale generations never auto-upgrade.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": true,
+            "description": "Last locally durable received position.",
+            "schema": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,15})$"
+            }
+          },
+          {
+            "name": "groups",
+            "in": "query",
+            "required": true,
+            "description": "Maximum whole groups.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 32,
+              "default": 32
+            }
+          },
+          {
+            "name": "bytes",
+            "in": "query",
+            "required": true,
+            "description": "Maximum encoded JSON page bytes.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1052672,
+              "maximum": 4194304,
+              "default": 4194304
+            }
+          },
+          {
+            "name": "wait",
+            "in": "query",
+            "required": true,
+            "description": "Maximum idle long-poll seconds. No database transaction is held during idle waits.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4,
+              "default": 4
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized contiguous page or explicit snapshot-required response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or ambiguous request/cursor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Inactive generation or current subscription/origin delegation does not authorize access.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Subscription changed, snapshot required, or feed integrity requires recovery.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Receiver/feed admission full; Retry-After is supplied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Storage unavailable; page reads also return this while global processing is paused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sync/feed/acknowledge": {
+      "post": {
+        "operationId": "acknowledgeCloudFeed",
+        "summary": "Acknowledge durable reception and separate applied progress",
+        "description": "Maximum body 4096 bytes. Strict JSON; duplicate/unknown names are rejected. Receipt positions cannot exceed issued history. Old matching retries are monotonic and idempotent. This endpoint does not apply scoring changes or prune history.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeedReceipt"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Receipt persisted; the exact submitted cursor pair is echoed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or ambiguous request/cursor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Inactive generation or current subscription/origin delegation does not authorize access.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Subscription changed, snapshot required, or feed integrity requires recovery.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Receiver/feed admission full; Retry-After is supplied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Storage unavailable; page reads also return this while global processing is paused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Requires uncompressed application/json, optionally with UTF-8 charset.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sync/snapshot": {
+      "post": {
+        "operationId": "requestSnapshot",
+        "summary": "Queue an idempotent recipient-bound snapshot",
+        "responses": {
+          "202": {
+            "description": "Queue an idempotent recipient-bound snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnapshotStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or ambiguous request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid, expired or revoked credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Scope, role or delegated origin denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown recipient-bound artifact",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Expired snapshot or changed subscription; recovery review required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Requires uncompressed application/json and optional UTF-8 charset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Bounded admission is busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Processing paused or storage unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SnapshotRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sync/snapshot/{id}": {
+      "get": {
+        "operationId": "readSnapshot",
+        "summary": "Read build state and the complete immutable manifest",
+        "responses": {
+          "200": {
+            "description": "Read build state and the complete immutable manifest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnapshotStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or ambiguous request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid, expired or revoked credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Scope, role or delegated origin denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown recipient-bound artifact",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Expired snapshot or changed subscription; recovery review required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Requires uncompressed application/json and optional UTF-8 charset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Bounded admission is busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Processing paused or storage unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/sync/snapshot/{id}/page/{index}": {
+      "get": {
+        "operationId": "readSnapshotPage",
+        "summary": "Read one authorized immutable page (maximum 1 MiB)",
+        "responses": {
+          "200": {
+            "description": "Read one authorized immutable page (maximum 1 MiB)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnapshotPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or ambiguous request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid, expired or revoked credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Scope, role or delegated origin denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown recipient-bound artifact",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Expired snapshot or changed subscription; recovery review required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Requires uncompressed application/json and optional UTF-8 charset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Bounded admission is busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Processing paused or storage unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+            }
+          },
+          {
+            "name": "index",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 127
+            }
+          }
+        ]
+      }
+    },
+    "/v1/sync/snapshot/confirm": {
+      "post": {
+        "operationId": "confirmSnapshot",
+        "summary": "Confirm the exact committed scoring baseline and feed cut",
+        "responses": {
+          "200": {
+            "description": "Confirm the exact committed scoring baseline and feed cut",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnapshotReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or ambiguous request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid, expired or revoked credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Scope, role or delegated origin denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown recipient-bound artifact",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Expired snapshot or changed subscription; recovery review required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Requires uncompressed application/json and optional UTF-8 charset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Bounded admission is busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Processing paused or storage unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SnapshotReceipt"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sync/identity": {
+      "get": {
+        "operationId": "probePeerIdentity",
+        "summary": "Verify a configured recipient using a valid incoming setup credential, including while the connection is paused",
+        "description": "Returns only local node identity, capabilities and protocol version. Does not grant event access, verify ownership readiness or bypass enabled-peer/grant checks on business routes. No request body or query is accepted. Response maximum: 4096 bytes. Revoked/expired credentials and revoked peers are rejected.",
+        "responses": {
+          "200": {
+            "description": "Authenticated recipient identity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProbeIdentity"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Body or query not permitted"
+          },
+          "401": {
+            "description": "Invalid, revoked or expired setup credential"
+          },
+          "429": {
+            "description": "Bounded peer admission is busy"
+          },
+          "503": {
+            "description": "Identity storage unavailable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "PeerToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "<credential ULID>.<base64url 32 random bytes>",
+        "description": "Incoming credential; independent of the management API token."
+      }
+    },
+    "schemas": {
+      "Entity": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "id"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "athletes",
+              "category",
+              "age_group",
+              "weight_class",
+              "weight",
+              "events",
+              "contingent",
+              "participant",
+              "participant_team",
+              "draw",
+              "match_schedule",
+              "match_schedule_calls",
+              "weight_verification",
+              "weight_verification_calls",
+              "scores",
+              "final_score",
+              "winner"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          }
+        }
+      },
+      "Version": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "owner_node_id",
+          "epoch",
+          "expected",
+          "result"
+        ],
+        "properties": {
+          "owner_node_id": {
+            "type": "string",
+            "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          },
+          "epoch": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "expected": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "result": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        }
+      },
+      "Change": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "entity",
+          "arena",
+          "scope",
+          "version",
+          "operation",
+          "fields",
+          "dependencies"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          },
+          "entity": {
+            "$ref": "#/components/schemas/Entity"
+          },
+          "arena": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "planning",
+              "execution"
+            ]
+          },
+          "version": {
+            "$ref": "#/components/schemas/Version"
+          },
+          "operation": {
+            "type": "string",
+            "enum": [
+              "patch",
+              "delete"
+            ]
+          },
+          "fields": {
+            "type": "object",
+            "nullable": true,
+            "additionalProperties": true,
+            "description": "Allowlisted top-level fields. Omission preserves values; JSON null clears a value. Delete has no fields."
+          },
+          "dependencies": {
+            "type": "array",
+            "nullable": true,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+            },
+            "description": "Distinct earlier change IDs in this group."
+          }
+        }
+      },
+      "Group": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "protocol_version",
+          "payload_version",
+          "id",
+          "origin_node_id",
+          "origin_transaction_id",
+          "event_id",
+          "sequence",
+          "changes",
+          "digest"
+        ],
+        "properties": {
+          "protocol_version": {
+            "type": "integer",
+            "enum": [
+              1
+            ]
+          },
+          "payload_version": {
+            "type": "integer",
+            "enum": [
+              1
+            ]
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          },
+          "origin_node_id": {
+            "type": "string",
+            "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          },
+          "origin_transaction_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "event_id": {
+            "type": "string",
+            "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          },
+          "sequence": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "changes": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 256,
+            "items": {
+              "$ref": "#/components/schemas/Change"
+            }
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "SHA-256 of protocol canonical content; see ARENA_SYNC_MODELS.md."
+          }
+        }
+      },
+      "Acknowledgment": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "origin_node_id",
+          "group_id",
+          "digest",
+          "state"
+        ],
+        "properties": {
+          "origin_node_id": {
+            "type": "string",
+            "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          },
+          "group_id": {
+            "type": "string",
+            "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "received",
+              "applying",
+              "waiting_predecessor",
+              "applied",
+              "conflict",
+              "needs_attention"
+            ]
+          }
+        }
+      },
+      "Failure": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "INVALID_GROUP",
+              "UNAUTHENTICATED",
+              "FORBIDDEN",
+              "IDENTITY_CONFLICT",
+              "RECEIVER_PAUSED",
+              "RECEIVER_BUSY",
+              "RECEIVER_UNAVAILABLE",
+              "GROUP_TOO_LARGE",
+              "UNSUPPORTED_CONTENT_TYPE",
+              "NOT_FOUND",
+              "METHOD_NOT_ALLOWED"
+            ]
+          }
+        }
+      },
+      "Cursor": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "subscription_id",
+          "generation",
+          "position"
+        ],
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          },
+          "generation": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "position": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,15})$",
+            "description": "Canonical decimal position from 0 through 9007199254740991, meaningful only in this subscription generation."
+          }
+        }
+      },
+      "FeedPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "groups",
+          "next",
+          "snapshot_required"
+        ],
+        "properties": {
+          "groups": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "$ref": "#/components/schemas/Group"
+            }
+          },
+          "next": {
+            "$ref": "#/components/schemas/Cursor"
+          },
+          "snapshot_required": {
+            "type": "boolean",
+            "description": "True requires an empty page and unchanged cursor; never an implicit reset or skip."
+          }
+        }
+      },
+      "FeedReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "received",
+          "applied"
+        ],
+        "properties": {
+          "received": {
+            "$ref": "#/components/schemas/Cursor"
+          },
+          "applied": {
+            "$ref": "#/components/schemas/Cursor"
+          }
+        },
+        "description": "Both cursors share ID/generation. Applied must not exceed received. Reception is acknowledged only after the whole page is locally durable."
+      },
+      "SnapshotScope": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "event_id",
+          "all_arenas",
+          "arenas"
+        ],
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          },
+          "all_arenas": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "arenas": {
+            "type": "array",
+            "maxItems": 0,
+            "items": {
+              "type": "integer"
+            },
+            "nullable": true
+          }
+        }
+      },
+      "SnapshotOwner": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "node_id",
+          "epoch",
+          "version",
+          "deleted"
+        ],
+        "properties": {
+          "scope": {
+            "type": "string",
+            "enum": [
+              "planning",
+              "execution"
+            ]
+          },
+          "node_id": {
+            "type": "string",
+            "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          },
+          "epoch": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "deleted": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SnapshotItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "event_id",
+          "entity",
+          "arena",
+          "row",
+          "owners",
+          "origin_node_id",
+          "group_id",
+          "digest",
+          "sequence"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "row",
+              "receipt",
+              "stream"
+            ]
+          },
+          "event_id": {
+            "type": "string",
+            "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          },
+          "entity": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "id"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              }
+            }
+          },
+          "arena": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "row": {
+            "type": "object",
+            "nullable": true,
+            "additionalProperties": true
+          },
+          "owners": {
+            "type": "array",
+            "nullable": true,
+            "maxItems": 2,
+            "items": {
+              "$ref": "#/components/schemas/SnapshotOwner"
+            }
+          },
+          "origin_node_id": {
+            "type": "string"
+          },
+          "group_id": {
+            "type": "string"
+          },
+          "digest": {
+            "type": "string"
+          },
+          "sequence": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        }
+      },
+      "SnapshotManifest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "source_node_id",
+          "target_node_id",
+          "cursor",
+          "scopes",
+          "origins",
+          "entities",
+          "schema_digest",
+          "page_digests",
+          "item_count",
+          "byte_count",
+          "digest"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          },
+          "source_node_id": {
+            "type": "string",
+            "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          },
+          "target_node_id": {
+            "type": "string",
+            "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          },
+          "cursor": {
+            "$ref": "#/components/schemas/Cursor"
+          },
+          "scopes": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 128,
+            "items": {
+              "$ref": "#/components/schemas/SnapshotScope"
+            }
+          },
+          "origins": {
+            "type": "array",
+            "maxItems": 256,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+            }
+          },
+          "entities": {
+            "type": "array",
+            "maxItems": 32,
+            "uniqueItems": true,
+            "items": {
+              "type": "string"
+            }
+          },
+          "schema_digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "page_digests": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 128,
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "item_count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000
+          },
+          "byte_count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 67108864
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      },
+      "SnapshotPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "snapshot_id",
+          "index",
+          "previous_digest",
+          "items",
+          "digest"
+        ],
+        "properties": {
+          "snapshot_id": {
+            "type": "string",
+            "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 127
+          },
+          "previous_digest": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 256,
+            "items": {
+              "$ref": "#/components/schemas/SnapshotItem"
+            }
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      },
+      "SnapshotStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "state",
+          "manifest",
+          "error_code"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "requested",
+              "building",
+              "ready",
+              "needs_attention",
+              "revoked"
+            ]
+          },
+          "manifest": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SnapshotManifest"
+              }
+            ],
+            "nullable": true
+          },
+          "error_code": {
+            "type": "string"
+          }
+        }
+      },
+      "SnapshotRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "request_id",
+          "cursor"
+        ],
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          },
+          "cursor": {
+            "$ref": "#/components/schemas/Cursor"
+          }
+        }
+      },
+      "SnapshotReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "snapshot_id",
+          "digest",
+          "cursor"
+        ],
+        "properties": {
+          "snapshot_id": {
+            "type": "string",
+            "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "cursor": {
+            "$ref": "#/components/schemas/Cursor"
+          }
+        }
+      },
+      "ProbeIdentity": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "node",
+          "protocol_version",
+          "authority_fingerprint"
+        ],
+        "properties": {
+          "node": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "name",
+              "capabilities"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "capabilities": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 3,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "arena",
+                    "centralized",
+                    "cloud"
+                  ]
+                }
+              }
+            }
+          },
+          "protocol_version": {
+            "type": "integer",
+            "enum": [
+              1
+            ]
+          },
+          "authority_fingerprint": {
+            "type": "string",
+            "pattern": "^(|[0-9a-f]{64})$",
+            "description": "SHA-256 over the responder's operator-configured authority registry (derived event rows excluded); empty when the registry is unavailable. Reveals no assignments."
+          }
+        }
+      }
+    }
+  }
+}
