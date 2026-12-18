@@ -292,6 +292,10 @@ func classifyApplication(err error) error {
 	if errors.As(err, &pg) {
 		switch pg.Code {
 		case "23503":
+			// Accounts are not synchronized: a missing created_by/updated_by user never arrives by itself.
+			if strings.HasSuffix(pg.ConstraintName, "_by_fkey") {
+				return &app.ApplyFailure{State: domain.Waiting, Code: "MISSING_OPERATOR_ACCOUNT"}
+			}
 			return &app.ApplyFailure{State: domain.Waiting, Code: "MISSING_DEPENDENCY"}
 		case "23505":
 			return &app.ApplyFailure{State: domain.Conflict, Code: "UNIQUE_CONFLICT"}

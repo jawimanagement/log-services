@@ -30,15 +30,20 @@ Plain HTTP exposes payloads and bearer tokens to the network. Use it only on an 
    source user owns the business tables; otherwise run once with an owner env file:
    `log-services -env-file /etc/log-services/owner.env install-peer-metadata`
    (output `{"peer_metadata_version":5,"guards_enabled":false}`; repeatable).
-3. Configuration → Log Service → Peer synchronization: **Configure this node** (name, responsibilities).
-4. Add peer drafts (endpoint = the other node's listener root, the shared catalog plus complete events,
+3. Create the **same operator accounts (identical user and role IDs)** on every installation. Accounts and roles
+   are not synchronized and peer data never creates them; records stamped `created_by`/`updated_by` (draws,
+   schedules, scores) cannot apply where the account is missing (`MISSING_OPERATOR_ACCOUNT`).
+4. Configuration → Log Service → Peer synchronization: **Configure this node** (name, responsibilities).
+5. Add peer drafts (endpoint = the other node's listener root, the shared catalog plus complete events,
    permitted original nodes). Exchange incoming credentials; save the received token; **Verify recipient identity**.
-5. Ownership tab, identically on every node: shared catalog owner, then planning owner per existing event.
-6. Start every node from the **same data** (for example a database copy taken before peer mode), then
+6. Ownership tab, identically on every node: shared catalog owner, then planning owner per existing event.
+7. Start every node from the **same data** (for example a database copy taken before peer mode), then
    **Adopt records** (catalog first, then events) and **Enable peer mode**.
-7. **Activate** each peer. For a cloud pair, activate the centralized subscriber on the cloud first, then
+8. **Activate** each peer. For a cloud pair, activate the centralized subscriber on the cloud first, then
    activate the cloud peer on the centralized node with the generation the cloud reported.
-8. Delegate arenas when arena nodes are ready: Ownership → event → **Arenas** → **Transfer** on the current
+9. **Enable processing** (Log Service → Processing) on every installation. It is paused on a new installation;
+   capture, forwarding and application only run while it is enabled.
+10. Delegate arenas when arena nodes are ready: Ownership → event → **Arenas** → **Transfer** on the current
    owner first, then on every other node with its fence sequence ([delegation](ARENA_SYNC_DELEGATION.md)).
 
 Fingerprints: the Ownership tab shows the registry fingerprint. It must match on every node; identity
@@ -102,6 +107,7 @@ backend change stream (Step 10).
 | `AUTHORITY_NOT_PROVISIONED` (incoming) | This node lacks the planning owner for a scope; assign it, then retry. |
 | `AUTHORITY_CONFLICT` (incoming) | Owner/epoch differs (stale group after a transfer, or mismatched registry). |
 | `MISSING_OWNERSHIP` / `MISSING_DEPENDENCY` (waiting) | Baseline or parent record not yet present; resolves when it arrives. |
+| `MISSING_OPERATOR_ACCOUNT` (waiting) | A `created_by`/`updated_by` account does not exist here. It never arrives by itself: create the same account (same ID) on this installation, then the group applies on the next attempt. |
 | `SYNC_TRANSACTION_TOO_LARGE` (UI) | More than 4 096 record changes in one action; select fewer pools/records. |
 | `SYNC_OWNER_NOT_ASSIGNED` (UI) | Event or catalog has no planning owner yet. |
 | `WRITE_AUTHORITY_DENIED` (UI) | This node does not own these fields (another node or arena owns them). |
